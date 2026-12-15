@@ -1,6 +1,7 @@
 package work.punks.tmparser.service;
 
 import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -20,6 +21,7 @@ public class TechnomediaSearch {
 
     private static final Pattern PRICE_PATTERN = Pattern.compile(
             "(?<![\\d.,])(?:\\d{1,3}(?:[.\\s]\\d{3})+|\\d+)(?:,\\d{1,2})?(?![\\d.,])");
+    private static final Pattern PAGE_PATTERN = Pattern.compile("[?&]strana=(\\d+)(?:&|$)");
 
     private final RestClient technomediaRestClient;
     private final String queryParameterName;
@@ -38,22 +40,50 @@ public class TechnomediaSearch {
             return List.of();
         }
 
-        String html = technomediaRestClient.get()
-                .uri(builder -> builder.queryParam(queryParameterName, query.trim()).build())
-                .retrieve()
-                .body(String.class);
-        if (html == null || html.isBlank()) {
-            return List.of();
-        }
-
         List<Product> products = new ArrayList<>();
-        for (Element card : Jsoup.parse(html).getElementsByClass("tm-product-single")) {
-            Product product = parseProduct(card);
-            if (product != null) {
-                products.add(product);
+        String searchTerm = query.trim();
+        int lastPage = 1;
+        for (int page = 1; page <= lastPage; page++) {
+            int currentPage = page;
+            String html = technomediaRestClient.get()
+                    .uri(builder -> {
+                        builder.queryParam(queryParameterName, searchTerm).queryParam("prikaza", 96);
+                        if (currentPage > 1) {
+                            builder.queryParam("strana", currentPage);
+                        }
+                        return builder.build();
+                    })
+                    .retrieve()
+                    .body(String.class);
+            if (html == null || html.isBlank()) {
+                continue;
+            }
+
+            Document document = Jsoup.parse(html);
+            lastPage = Math.max(lastPage, findLastPage(document));
+            for (Element card : document.getElementsByClass("tm-product-single")) {
+                Product product = parseProduct(card);
+                if (product != null) {
+                    products.add(product);
+                }
             }
         }
         return products;
+    }
+
+    private int findLastPage(Document document) {
+        int lastPage = 1;
+        for (Element link : document.select(".pagination-container a.page-link[href]")) {
+            Matcher matcher = PAGE_PATTERN.matcher(link.attr("href"));
+            if (matcher.find()) {
+                try {
+                    lastPage = Math.max(lastPage, Integer.parseInt(matcher.group(1)));
+                } catch (NumberFormatException ignored) {
+                    // Ignore malformed page numbers in the site's navigation.
+                }
+            }
+        }
+        return lastPage;
     }
 
     private Product parseProduct(Element card) {

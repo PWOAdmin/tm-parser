@@ -6,8 +6,11 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 import work.punks.pwproductcommon.Product;
 
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -47,7 +50,7 @@ class TechnomediaSearchTest {
                   <button class="add-cart" ida="45"></button>
                 </div>
                 """;
-        server.expect(requestTo("https://www.tehnomedia.rs/search/find.html?rec=tv"))
+        server.expect(requestTo("https://www.tehnomedia.rs/search/find.html?rec=tv&prikaza=96"))
                 .andRespond(withSuccess(html, MediaType.TEXT_HTML));
 
         List<Product> products = search.search(" tv ");
@@ -65,10 +68,37 @@ class TechnomediaSearchTest {
     void emptyQueryAndEmptyResponseReturnNoProducts() {
         assertTrue(search.search(null).isEmpty());
         assertTrue(search.search("  ").isEmpty());
-        server.expect(requestTo("https://www.tehnomedia.rs/search/find.html?rec=tv"))
+        server.expect(requestTo("https://www.tehnomedia.rs/search/find.html?rec=tv&prikaza=96"))
                 .andRespond(withSuccess("", MediaType.TEXT_HTML));
 
         assertTrue(search.search("tv").isEmpty());
         server.verify();
+    }
+
+    @Test
+    void visitsEveryPageIncludingPagesHiddenByEllipsis() throws IOException {
+        String pagination;
+        try (var resource = Objects.requireNonNull(getClass().getResourceAsStream("/pagination.html"))) {
+            pagination = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        server.expect(requestTo("https://www.tehnomedia.rs/search/find.html?rec=keyboard&prikaza=96"))
+                .andRespond(withSuccess(pagination, MediaType.TEXT_HTML));
+        for (int page = 2; page <= 15; page++) {
+            String html = page == 15 ? """
+                    <div class="tm-product-single">
+                      <div class="product-image"><a aria-label="Keyboard"></a><img src="/keyboard.jpg"></div>
+                      <div class="product-price">1.999,00 RSD</div>
+                      <button class="add-cart" ida="15"></button>
+                    </div>
+                    """ : "";
+            server.expect(requestTo("https://www.tehnomedia.rs/search/find.html?rec=keyboard&prikaza=96&strana=" + page))
+                    .andRespond(withSuccess(html, MediaType.TEXT_HTML));
+        }
+
+        List<Product> products = search.search("keyboard");
+
+        server.verify();
+        assertEquals(1, products.size());
+        assertEquals("15", products.get(0).getInternalId());
     }
 }
